@@ -1,0 +1,800 @@
+{
+  "name": "Order Processing Workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "simple": false,
+        "filters": {
+          "from": "",
+          "subject": "New Order",
+          "readStatus": "unread"
+        },
+        "options": {
+          "attachments": true,
+          "downloadAttachments": true
+        }
+      },
+      "id": "email-trigger",
+      "name": "Email Trigger - Monitor Incoming Orders",
+      "type": "n8n-nodes-base.emailReadImap",
+      "typeVersion": 2,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.attachments }}",
+              "operation": "isNotEmpty"
+            },
+            {
+              "value1": "={{ $json.attachments[0].mimeType }}",
+              "value2": "application/pdf"
+            }
+          ]
+        }
+      },
+      "id": "check-pdf",
+      "name": "Check for PDF Attachment",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://api.docparser.com/v1/document/upload/YOUR_PARSER_ID",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "file",
+              "value": "={{ $json.attachments[0].dataPropertyName }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "upload-docparser",
+      "name": "Upload PDF to Docparser",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [650, 200],
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "1",
+          "name": "Docparser API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "amount": 30,
+        "unit": "seconds"
+      },
+      "id": "wait-parse",
+      "name": "Wait for Parsing",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1,
+      "position": [850, 200],
+      "webhookId": "wait-parse-webhook"
+    },
+    {
+      "parameters": {
+        "url": "https://api.docparser.com/v1/results/YOUR_PARSER_ID",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "options": {}
+      },
+      "id": "get-parsed-data",
+      "name": "Get Parsed Data from Docparser",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [1050, 200],
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "1",
+          "name": "Docparser API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Transform parsed data to Easybill format\nconst parsedData = $input.first().json;\n\nreturn {\n  orderData: {\n    customer_name: parsedData.customer_name || '',\n    customer_email: parsedData.customer_email || '',\n    customer_address: parsedData.customer_address || '',\n    order_number: parsedData.order_number || '',\n    order_date: parsedData.order_date || new Date().toISOString().split('T')[0],\n    items: parsedData.line_items || [],\n    total_amount: parsedData.total_amount || 0,\n    tax_amount: parsedData.tax_amount || 0,\n    currency: parsedData.currency || 'EUR'\n  },\n  originalEmail: {\n    from: $('Email Trigger - Monitor Incoming Orders').first().json.from,\n    subject: $('Email Trigger - Monitor Incoming Orders').first().json.subject,\n    date: $('Email Trigger - Monitor Incoming Orders').first().json.date\n  },\n  processingId: `ORD-${Date.now()}`\n};"
+      },
+      "id": "transform-data",
+      "name": "Transform Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1250, 200]
+    },
+    {
+      "parameters": {
+        "url": "https://api.easybill.de/rest/v1/customers",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "email",
+              "value": "={{ $json.orderData.customer_email }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "find-customer",
+      "name": "Find Customer in Easybill",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [1450, 200],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "2",
+          "name": "Easybill API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "number": [
+            {
+              "value1": "={{ $json.items.length }}",
+              "operation": "larger",
+              "value2": 0
+            }
+          ]
+        }
+      },
+      "id": "check-customer",
+      "name": "Customer Exists?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [1650, 200]
+    },
+    {
+      "parameters": {
+        "url": "https://api.easybill.de/rest/v1/customers",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"company_name\": \"{{ $('Transform Data').first().json.orderData.customer_name }}\",\n  \"emails\": [\"{{ $('Transform Data').first().json.orderData.customer_email }}\"],\n  \"street\": \"{{ $('Transform Data').first().json.orderData.customer_address }}\",\n  \"country\": \"DE\"\n}",
+        "options": {}
+      },
+      "id": "create-customer",
+      "name": "Create Customer in Easybill",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [1850, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "2",
+          "name": "Easybill API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineAll"
+      },
+      "id": "merge-customer",
+      "name": "Merge Customer Data",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 2,
+      "position": [2050, 200]
+    },
+    {
+      "parameters": {
+        "url": "https://api.easybill.de/rest/v1/documents",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"ORDER\",\n  \"customer_id\": \"{{ $json.id || $json.items[0].id }}\",\n  \"title\": \"Order {{ $('Transform Data').first().json.orderData.order_number }}\",\n  \"date\": \"{{ $('Transform Data').first().json.orderData.order_date }}\",\n  \"items\": {{ $('Transform Data').first().json.orderData.items }},\n  \"currency\": \"{{ $('Transform Data').first().json.orderData.currency }}\"\n}",
+        "options": {}
+      },
+      "id": "create-order",
+      "name": "Create Order in Easybill",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [2250, 200],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "2",
+          "name": "Easybill API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Prepare data for review interface\nconst orderData = $('Create Order in Easybill').first().json;\nconst transformedData = $('Transform Data').first().json;\n\nreturn {\n  reviewData: {\n    processingId: transformedData.processingId,\n    orderId: orderData.id,\n    orderNumber: orderData.number,\n    customerName: orderData.customer_name,\n    customerEmail: transformedData.orderData.customer_email,\n    orderDate: orderData.date,\n    items: orderData.items,\n    totalAmount: orderData.total_gross,\n    currency: orderData.currency,\n    status: 'pending_review',\n    createdAt: new Date().toISOString(),\n    originalEmail: transformedData.originalEmail\n  }\n};"
+      },
+      "id": "prepare-review",
+      "name": "Prepare Review Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2450, 200]
+    },
+    {
+      "parameters": {
+        "url": "https://your-retool-app.retool.com/api/reviews",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.reviewData) }}",
+        "options": {}
+      },
+      "id": "send-to-review",
+      "name": "Send to Review Interface",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [2650, 200],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "3",
+          "name": "Retool API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "order-approval",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "webhook-approval",
+      "name": "Webhook - Wait for Approval",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [2850, 200],
+      "webhookId": "order-approval-webhook"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.body.status }}",
+              "value2": "approved"
+            }
+          ]
+        }
+      },
+      "id": "check-approval",
+      "name": "Check Approval Status",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [3050, 200]
+    },
+    {
+      "parameters": {
+        "url": "=https://api.easybill.de/rest/v1/documents/{{ $json.body.orderId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"INVOICE\",\n  \"items\": {{ JSON.stringify($json.body.items) }}\n}",
+        "options": {}
+      },
+      "id": "create-invoice",
+      "name": "Create Invoice in Easybill",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [3250, 100],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "2",
+          "name": "Easybill API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://api.easybill.de/rest/v1/documents/{{ $json.id }}/pdf",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "download-invoice-pdf",
+      "name": "Download Invoice PDF",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [3450, 100],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "2",
+          "name": "Easybill API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://api.easybill.de/rest/v1/documents/{{ $('Webhook - Wait for Approval').first().json.body.orderId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"type\": \"DELIVERY\"\n}",
+        "options": {}
+      },
+      "id": "create-delivery-note",
+      "name": "Create Delivery Note",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [3250, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "2",
+          "name": "Easybill API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "=https://api.easybill.de/rest/v1/documents/{{ $json.id }}/pdf",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "download-delivery-pdf",
+      "name": "Download Delivery Note PDF",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [3450, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "2",
+          "name": "Easybill API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "file",
+        "operation": "upload",
+        "path": "=/invoices/{{ $('Create Invoice in Easybill').first().json.number }}.pdf",
+        "binaryData": true,
+        "options": {}
+      },
+      "id": "upload-invoice-dropbox",
+      "name": "Upload Invoice to Dropbox",
+      "type": "n8n-nodes-base.dropbox",
+      "typeVersion": 2,
+      "position": [3650, 100],
+      "credentials": {
+        "dropboxApi": {
+          "id": "4",
+          "name": "Dropbox"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "file",
+        "operation": "upload",
+        "path": "=/delivery-notes/{{ $('Create Delivery Note').first().json.number }}.pdf",
+        "binaryData": true,
+        "options": {}
+      },
+      "id": "upload-delivery-dropbox",
+      "name": "Upload Delivery Note to Dropbox",
+      "type": "n8n-nodes-base.dropbox",
+      "typeVersion": 2,
+      "position": [3650, 300],
+      "credentials": {
+        "dropboxApi": {
+          "id": "4",
+          "name": "Dropbox"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineAll"
+      },
+      "id": "merge-documents",
+      "name": "Merge Documents",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 2,
+      "position": [3850, 200]
+    },
+    {
+      "parameters": {
+        "url": "=https://api.easybill.de/rest/v1/documents/{{ $('Create Invoice in Easybill').first().json.id }}/send/email",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"to\": \"{{ $('Webhook - Wait for Approval').first().json.body.customerEmail }}\",\n  \"subject\": \"Invoice {{ $('Create Invoice in Easybill').first().json.number }}\",\n  \"message\": \"Please find attached your invoice.\",\n  \"copy_to_self\": true\n}",
+        "options": {}
+      },
+      "id": "send-invoice-email",
+      "name": "Send Invoice via Email",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [4050, 200],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "2",
+          "name": "Easybill API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Log successful processing\nconst invoice = $('Create Invoice in Easybill').first().json;\nconst processingId = $('Webhook - Wait for Approval').first().json.body.processingId;\n\nreturn {\n  status: 'success',\n  processingId: processingId,\n  invoiceNumber: invoice.number,\n  invoiceId: invoice.id,\n  customerEmail: $('Webhook - Wait for Approval').first().json.body.customerEmail,\n  dropboxPaths: {\n    invoice: `/invoices/${invoice.number}.pdf`,\n    deliveryNote: `/delivery-notes/${$('Create Delivery Note').first().json.number}.pdf`\n  },\n  completedAt: new Date().toISOString(),\n  message: 'Order processed successfully, invoice sent and documents archived'\n};"
+      },
+      "id": "log-success",
+      "name": "Log Success",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [4250, 200]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Log rejection\nconst rejectionData = $input.first().json;\n\nreturn {\n  status: 'rejected',\n  processingId: rejectionData.body.processingId,\n  orderId: rejectionData.body.orderId,\n  reason: rejectionData.body.reason || 'Not specified',\n  rejectedAt: new Date().toISOString(),\n  rejectedBy: rejectionData.body.rejectedBy || 'Unknown'\n};"
+      },
+      "id": "log-rejection",
+      "name": "Log Rejection",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [3250, 400]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Log error\nconst error = $input.first().json;\n\nreturn {\n  status: 'error',\n  processingId: error.processingId || 'unknown',\n  errorMessage: error.message || 'Unknown error',\n  errorStack: error.stack || '',\n  timestamp: new Date().toISOString(),\n  node: error.node || 'Unknown node'\n};"
+      },
+      "id": "error-handler",
+      "name": "Error Handler",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [650, 500]
+    },
+    {
+      "parameters": {
+        "fromEmail": "noreply@yourcompany.com",
+        "toEmail": "={{ $('Email Trigger - Monitor Incoming Orders').first().json.from }}",
+        "subject": "=Order Processing Error - {{ $json.processingId }}",
+        "text": "=There was an error processing your order.\n\nError: {{ $json.errorMessage }}\nTimestamp: {{ $json.timestamp }}\n\nPlease contact support for assistance.",
+        "options": {}
+      },
+      "id": "send-error-email",
+      "name": "Send Error Notification",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2,
+      "position": [850, 500],
+      "credentials": {
+        "smtp": {
+          "id": "5",
+          "name": "SMTP"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Email Trigger - Monitor Incoming Orders": {
+      "main": [
+        [
+          {
+            "node": "Check for PDF Attachment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check for PDF Attachment": {
+      "main": [
+        [
+          {
+            "node": "Upload PDF to Docparser",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error Handler",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload PDF to Docparser": {
+      "main": [
+        [
+          {
+            "node": "Wait for Parsing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait for Parsing": {
+      "main": [
+        [
+          {
+            "node": "Get Parsed Data from Docparser",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Parsed Data from Docparser": {
+      "main": [
+        [
+          {
+            "node": "Transform Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Transform Data": {
+      "main": [
+        [
+          {
+            "node": "Find Customer in Easybill",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Customer in Easybill": {
+      "main": [
+        [
+          {
+            "node": "Customer Exists?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Customer Exists?": {
+      "main": [
+        [
+          {
+            "node": "Merge Customer Data",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Create Customer in Easybill",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Customer in Easybill": {
+      "main": [
+        [
+          {
+            "node": "Merge Customer Data",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge Customer Data": {
+      "main": [
+        [
+          {
+            "node": "Create Order in Easybill",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Order in Easybill": {
+      "main": [
+        [
+          {
+            "node": "Prepare Review Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Review Data": {
+      "main": [
+        [
+          {
+            "node": "Send to Review Interface",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send to Review Interface": {
+      "main": [
+        [
+          {
+            "node": "Webhook - Wait for Approval",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook - Wait for Approval": {
+      "main": [
+        [
+          {
+            "node": "Check Approval Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Approval Status": {
+      "main": [
+        [
+          {
+            "node": "Create Invoice in Easybill",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Create Delivery Note",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Log Rejection",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Invoice in Easybill": {
+      "main": [
+        [
+          {
+            "node": "Download Invoice PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download Invoice PDF": {
+      "main": [
+        [
+          {
+            "node": "Upload Invoice to Dropbox",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Delivery Note": {
+      "main": [
+        [
+          {
+            "node": "Download Delivery Note PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download Delivery Note PDF": {
+      "main": [
+        [
+          {
+            "node": "Upload Delivery Note to Dropbox",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload Invoice to Dropbox": {
+      "main": [
+        [
+          {
+            "node": "Merge Documents",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upload Delivery Note to Dropbox": {
+      "main": [
+        [
+          {
+            "node": "Merge Documents",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge Documents": {
+      "main": [
+        [
+          {
+            "node": "Send Invoice via Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Invoice via Email": {
+      "main": [
+        [
+          {
+            "node": "Log Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Handler": {
+      "main": [
+        [
+          {
+            "node": "Send Error Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": "error-handler"
+  }
+}
