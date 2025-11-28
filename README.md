@@ -9,7 +9,7 @@
 
 This n8n workflow automates the complete order processing pipeline from email receipt to invoice generation and archiving. It includes intelligent document parsing, customer management, human review capabilities, and automatic archiving.
 
-## ✨ Features
+##  Features
 
 - 📧 **Email Monitoring** - Automatically detects incoming orders with PDF attachments
 - 📄 **Smart PDF Parsing** - Extracts order data using Docparser or Nanonets
@@ -21,7 +21,7 @@ This n8n workflow automates the complete order processing pipeline from email re
 - 🚨 **Error Handling** - Comprehensive logging and notifications
 - 📊 **Audit Trail** - Complete execution history and tracking
 
-## 🏗️ Architecture
+##  Architecture
 
 ```
 ┌─────────────┐      ┌──────────────┐      ┌─────────────┐
@@ -36,7 +36,7 @@ This n8n workflow automates the complete order processing pipeline from email re
 └─────────────┘      └──────────────┘      └─────────────┘
 ```
 
-## 🚀 Quick Start
+##  Quick Start
 
 ### Prerequisites
 
